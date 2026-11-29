@@ -1,0 +1,29 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Local data (documents database, exports)
+/data/
+*.db
+*.db-wal
+*.db-shm
+
+# Local models (multi-GB GGUF files are downloaded, never committed)
+/models/
+*.gguf
+
+# Bundled external tool binaries
+/tools/
+
+# Environment / secrets
+.env
+.env.local
+
+# Editor / OS noise
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Security scan artifacts
+.mimosa/
