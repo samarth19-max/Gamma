@@ -16,20 +16,20 @@ pub fn md_to_cards(md: &str) -> (Option<String>, Vec<Vec<Block>>) {
     for raw in md.lines() {
         let line = raw.trim_end();
         let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_str_prefix("# ") {
+        if let Some(rest) = trimmed.strip_prefix("# ") {
             if title.is_none() && current.is_empty() {
                 title = Some(rest.trim().to_string());
                 continue;
             }
         }
-        if let Some(rest) = trimmed.strip_str_prefix("## ") {
+        if let Some(rest) = trimmed.strip_prefix("## ") {
             if !current.is_empty() {
                 cards.push(std::mem::take(&mut current));
             }
             current.push(Block::Heading { text: rest.trim().to_string(), level: 2 });
             continue;
         }
-        if let Some(rest) = trimmed.strip_str_prefix("# ") {
+        if let Some(rest) = trimmed.strip_prefix("# ") {
             if !current.is_empty() {
                 cards.push(std::mem::take(&mut current));
             }
@@ -164,15 +164,109 @@ pub fn parse_document(md: &str) -> Vec<Block> {
 }
 
 /// Inline markdown → HTML (input is escaped first, so output is safe).
+///
+/// Hand-rolled single-pass parser: the `regex` crate does not support look-around,
+/// and for these three inline forms a state machine is both faster and clearer.
 pub fn inline_md_html(md: &str) -> String {
     let esc = crate::models::xml_escape(md);
-    let mut out = esc;
-    // `code`
-    out = regex::Regex::new(r"`([^`]+)`").unwrap().replace_all(&out, "<code>$1</code>").to_string();
-    // **bold**
-    out = regex::Regex::new(r"\*\*([^*]+)\*\*").unwrap().replace_all(&out, "<strong>$1</strong>").to_string();
-    // *italic*
-    out = regex::Regex::new(r"(?<!\*)\*([^*\s][^*]*)\*(?!\*)").unwrap().replace_all(&out, "<em>$1</em>").to_string();
+    let bytes = esc.as_bytes();
+    let mut out = String::with_capacity(esc.len() + 16);
+    let mut i = 0;
+
+    while i < bytes.len() {
+        // `code`
+        if bytes[i] == b'`' {
+            if let Some(end) = find_from(&bytes, i + 1, b'`') {
+                out.push_str("<code>");
+                out.push_str(&esc[i + 1..end]);
+                out.push_str("</code>");
+                i = end + 1;
+                continue;
+            }
+        }
+        // **bold**
+        if bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            if let Some(end) = find_double_star(&bytes, i + 2) {
+                out.push_str("<strong>");
+                out.push_str(&render_em(&esc[i + 2..end]));
+                out.push_str("</strong>");
+                i = end + 2;
+                continue;
+            }
+        }
+        // *italic* (single asterisk, non-space content)
+        if bytes[i] == b'*' {
+            if let Some(end) = find_single_star(&bytes, i + 1) {
+                out.push_str("<em>");
+                out.push_str(&esc[i + 1..end]);
+                out.push_str("</em>");
+                i = end + 1;
+                continue;
+            }
+        }
+        // copy one UTF-8 char
+        let ch = esc[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn find_from(bytes: &[u8], from: usize, needle: u8) -> Option<usize> {
+    let mut i = from;
+    while i < bytes.len() {
+        if bytes[i] == needle {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn find_double_star(bytes: &[u8], from: usize) -> Option<usize> {
+    let mut i = from;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'*' && bytes[i + 1] == b'*' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn find_single_star(bytes: &[u8], from: usize) -> Option<usize> {
+    let mut i = from;
+    while i < bytes.len() {
+        if bytes[i] == b'*' {
+            // content must start with a non-space and not be an empty/double marker
+            if i > from && !bytes[from].is_ascii_whitespace() && bytes[i - 1] != b'*' && !bytes.get(i + 1).map(|b| *b == b'*').unwrap_or(false) {
+                return Some(i);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Render emphasis markers inside a bold span (simple italic support).
+fn render_em(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'*' {
+            if let Some(end) = find_single_star(bytes, i + 1) {
+                out.push_str("<em>");
+                out.push_str(&s[i + 1..end]);
+                out.push_str("</em>");
+                i = end + 1;
+                continue;
+            }
+        }
+        let ch = s[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
     out
 }
 
@@ -181,12 +275,30 @@ pub fn inline_md_plain(md: &str) -> String {
     crate::models::strip_inline_md(md)
 }
 
-// Tiny helper so the code reads cleanly above.
-trait StripPrefixExt {
-    fn strip_str_prefix(&self, p: &str) -> Option<&str>;
-}
-impl StripPrefixExt for str {
-    fn strip_str_prefix(&self, p: &str) -> Option<&str> {
-        self.strip_prefix(p)
+// no extra traits
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inline_styles_do_not_panic() {
+        assert_eq!(inline_md_html("**bold** and *italic* and `code`"), "<strong>bold</strong> and <em>italic</em> and <code>code</code>");
+        assert_eq!(inline_md_html("plain ** text"), "plain ** text");
+        assert_eq!(inline_md_html("<script>alert(1)</script>"), "&lt;script&gt;alert(1)&lt;/script&gt;");
+    }
+
+    #[test]
+    fn parses_blocks_and_cards() {
+        let (title, cards) = md_to_cards("# Title\n\n## First\n\n- a\n- b\n\n## Second\n\n1. one\n2. two\n");
+        assert_eq!(title.as_deref(), Some("Title"));
+        assert_eq!(cards.len(), 2);
+        assert!(matches!(cards[0][0], Block::Heading { level: 2, .. }));
+    }
+
+    #[test]
+    fn splits_code_fences() {
+        let blocks = parse_document("```rust\nfn main() {}\n```\n");
+        assert!(matches!(blocks[0], Block::Code { .. }));
     }
 }

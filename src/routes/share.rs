@@ -1,7 +1,7 @@
 //! Public share pages: published documents as standalone themed web pages,
 //! plus privacy-preserving analytics beacons.
 
-use crate::errors::{AppError, AppResult};
+use crate::errors::AppResult;
 use crate::models::Document;
 use crate::routes::St;
 use crate::themes::Theme;

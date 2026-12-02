@@ -24,8 +24,6 @@ pub struct AppState {
 }
 
 pub fn router(state: AppState) -> Router {
-    let ui_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
-
     Router::new()
         // documents
         .route("/api/docs", get(docs::list).post(docs::create))

@@ -26,7 +26,13 @@ percent-encoding = "2"
 regex = "1"
 url = "2"
 genpdf = "0.2"
-pdf-extract = "0.7"
+pdf-extract = "0.9"
+
+[patch.crates-io]
+# Upstream 0.4.1 panics (index-out-of-bounds) on valid CMaps emitted by some
+# PDF writers, including our own PDF exporter. Vendored build uses bounds-checked
+# access; API-compatible. See vendor/README.md.
+adobe-cmap-parser = { path = "vendor/adobe-cmap-parser" }
 
 [profile.release]
 opt-level = 3

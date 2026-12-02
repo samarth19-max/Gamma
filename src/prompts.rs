@@ -104,14 +104,16 @@ pub fn card_content(
 
     let sys = format!(
         "{SYSTEM}\n{kind_inst}\n{tone_inst}\n\
-You write the content of ONE card of a larger piece. Output ONLY markdown for this card's body, using this grammar:\n\
-- Paragraphs: plain text lines.\n\
-- Bullets: lines starting with \"- \".\n\
-- Numbered steps: lines like \"1. ...\".\n\
-- Bold: **text**. Inline code: `text`.\n\
-- A key metric may be written as a stat line: **42%** followed by what it means.\n\
-- Quote card: start your output with \"> \".\n\
-No headings other than allowed. No code fences. No explanation of what you are doing.\n\
+You write the content of ONE card of a larger piece. Output ONLY markdown for this card, using this exact structure:\n\
+1. FIRST line: `## {card_title}` (the card title, as a heading).\n\
+2. Then the body, using this grammar:\n\
+   - Paragraphs: plain text lines.\n\
+   - Bullets: lines starting with \"- \".\n\
+   - Numbered steps: lines like \"1. ...\".\n\
+   - Bold: **text**. Inline code: `text`.\n\
+   - A key metric may be a stat line: **42%** followed by what it means.\n\
+3. Only if this is a quote card, start the body with \"> \" followed by the quote.\n\
+Never wrap the title in quotes, \"\"\". No code fences. No explanation of what you are doing.\n\
 Keep it tight: {layout_hint}\n{neighbors}"
     );
 

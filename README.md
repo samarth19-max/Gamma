@@ -1,0 +1,122 @@
+# GammaLocal
+
+**AI presentations, documents & webpages — generated and edited 100% on your machine.**
+
+A local-first alternative to Gamma.app. It uses your own llama.cpp runtime and a
+GGUF model; no API keys, no cloud calls, and no data leaves your computer.
+
+> Independent clean-room implementation. Not affiliated with Gamma.app.
+
+## What's in the box
+
+- **Three formats** — 16:9 presentations, flowing documents, and webpage-style
+  pages. Same card model, different rendering, like Gamma.
+- **AI generation** — prompt → outline (reviewable/editable) → full cards with
+  streaming text and optional AI SVG illustrations.
+- **Card editor** — 10 block types (headings, paragraphs, bullets, numbered
+  lists, quotes, code, callouts, stats, images, dividers), card layouts, theme
+  switcher, autosave, per-card and per-block AI actions (rewrite, expand,
+  shorten, bulletize, continue, chat).
+- **Themes** — 8 built-in themes applied identically in editor, present mode,
+  published pages, and exports.
+- **Present mode** — keyboard-navigable 16:9 slideshow.
+- **Publish** — share links to a themed standalone page; view/unique-visitor
+  analytics with a daily sparkline (privacy-preserving: hashed visitor IDs,
+  never raw IPs).
+- **Import** — Markdown, TXT, HTML, DOCX, PPTX, PDF (with OCR-less text
+  extraction), and public URLs with SSRF protection.
+- **Export** — PPTX, DOCX, PDF, HTML, Markdown, JSON. All exporters are native
+  Rust (OOXML writers + genpdf); no Office install required.
+- **Templates** — 6 starters: pitch deck, quarterly report, how-to guide,
+  landing page, lecture notes, listicle.
+
+## Quick start
+
+```bash
+# 1. Install model (≈2 GB, tuned for a 4 GB GPU)
+./scripts/setup.sh
+
+# 2. Run
+cargo run --release
+
+# 3. Open
+open http://127.0.0.1:8787
+```
+
+The server binds to `127.0.0.1` by default. Keep it that way unless you know
+what you're doing; the app has no authentication.
+
+## Requirements
+
+- Rust 1.80+ (2021 edition)
+- A llama.cpp build providing `llama-server` (CUDA build recommended)
+- A GGUF instruct model (default: Qwen2.5-3B-Instruct Q4_K_M)
+- DejaVu fonts for PDF export (`fonts-dejavu-core` on Debian/Ubuntu)
+
+## Configuration
+
+Everything is configurable via environment variables; defaults fit a local
+development machine.
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `GAMMA_ROOT` | crate dir | Project root |
+| `GAMMA_PORT` | `8787` | Web UI port |
+| `GAMMA_BIND` | `127.0.0.1` | Bind address |
+| `GAMMA_MODEL` | `../models/qwen2.5-3b-instruct-q4_k_m.gguf` | GGUF model |
+| `GAMMA_LLAMA_BIN` | `/home/.../llama-server` | llama.cpp binary |
+| `GAMMA_LLAMA_PORT` | `8801` | llama-server port |
+| `GAMMA_NGL` | `999` | GPU layers to offload |
+| `GAMMA_CTX` | `8192` | Context window |
+| `GAMMA_DB` | `./data/gamma.db` | SQLite database |
+| `GAMMA_EXPORT_DIR` | `$TMP/gammalocal-exports` | Export scratch dir |
+| `GAMMA_MAX_IMPORT_MB` | `25` | Max upload size |
+
+If a healthy llama-server already listens on `GAMMA_LLAMA_PORT`, GammaLocal
+reuses it; otherwise it spawns one from `GAMMA_LLAMA_BIN` and kills it on
+shutdown. `GAMMA_NGL=999` offloads everything that fits; the 3B Q4_K_M model
+fits fully in a 4 GB GPU and generates at roughly 35–45 tokens/sec there.
+
+## Architecture
+
+| Module | Purpose |
+|--------|---------|
+| `src/main.rs` | Startup, graceful shutdown |
+| `src/config.rs` | Env-driven configuration |
+| `src/llm.rs` | llama-server supervision + OpenAI-compatible streaming client |
+| `src/prompts.rs` | Prompt library tuned for small instruct models |
+| `src/models.rs` | Card/block document model |
+| `src/markdown.rs` | Markdown parser (block + inline) |
+| `src/db.rs` | SQLite persistence (rusqlite, WAL) |
+| `src/office/` | Native OOXML writers/readers + genpdf PDF export |
+| `src/ssrf.rs` | SSRF-safe URL fetching for web import |
+| `src/svg_san.rs` | Whitelist SVG sanitizer for AI visuals |
+| `src/routes/` | HTTP API, SSE streams, share pages |
+| `ui/` | Vanilla JS SPA (no build step) |
+
+## Security notes
+
+- Loopback bind by default; no authentication is provided.
+- URL import: http/https only, DNS resolved and pinned to a public IP, private
+  / loopback / link-local / CGNAT / reserved ranges rejected on every redirect.
+- AI-generated SVG is rebuilt from a strict element/attribute whitelist before
+  it is stored or served.
+- AI requests are serialized (`Semaphore(1)`) so a small GPU doesn't thrash.
+- All SQL uses parameterized statements. All subprocess-free.
+
+## Tests
+
+```bash
+cargo test                                      # unit tests (markdown, SSRF, SVG)
+cargo test --manifest-path vendor/adobe-cmap-parser/Cargo.toml  # vendored parser
+./scripts/smoke.sh http://127.0.0.1:8787         # end-to-end smoke tests
+```
+
+The smoke suite covers document CRUD, all six export formats, all import
+formats, share pages, analytics and SSRF blocking. Browser-level behavior was
+verified for the dashboard, AI generation wizard, outline review, card editor,
+undo/redo shortcuts, theme switching, present mode, and export/share panels.
+
+## License
+
+MIT. Vendored `adobe-cmap-parser` is also MIT (see `vendor/README.md`).

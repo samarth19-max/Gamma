@@ -6,6 +6,27 @@
 
 use crate::errors::{AppError, AppResult};
 
+#[cfg(test)]
+mod tests {
+    use super::sanitize;
+
+    #[test]
+    fn strips_scripts_and_handlers() {
+        let evil = r##"<svg viewBox="0 0 800 600" onload="alert(1)"><script>alert(2)</script><circle cx="100" cy="100" r="50" fill="#f00" onclick="x()"/><foreignObject><body xmlns="http://www.w3.org/1999/xhtml">hi</body></foreignObject></svg>"##;
+        let out = sanitize(evil).expect("sanitize should succeed");
+        assert!(!out.contains("script"));
+        assert!(!out.contains("onload"));
+        assert!(!out.contains("onclick"));
+        assert!(!out.contains("foreignObject"));
+        assert!(out.contains("<circle"));
+    }
+
+    #[test]
+    fn rejects_non_svg_input() {
+        assert!(sanitize("no svg here").is_err());
+    }
+}
+
 const ALLOWED_ELEMENTS: [&str; 12] = [
     "svg", "g", "defs", "linearGradient", "radialGradient", "stop", "path", "rect", "circle",
     "ellipse", "line", "polygon",
@@ -44,7 +65,7 @@ pub fn sanitize(raw: &str) -> AppResult<String> {
                     let kept_attrs: Vec<String> = attrs
                         .into_iter()
                         .filter(|(k, v)| attr_allowed(&name, k.as_str(), v.as_str()))
-                        .map(|(k, v)| format!("{}=\"{}\"", k, xml_escape_attr(v)))
+                        .map(|(k, v)| format!("{}=\"{}\"", k, xml_escape_attr(&v)))
                         .collect();
                     if self_closing {
                         out.push_str(&format!("<{} {}/>", name, kept_attrs.join(" ")));
@@ -53,11 +74,12 @@ pub fn sanitize(raw: &str) -> AppResult<String> {
                     }
                 }
                 // children of allowed elements are processed normally; children of
-                // dropped elements need skipping.
+                // dropped elements need skipping. The skip must return right after
+                // the dropped element's own closing tag (not swallow siblings).
                 if self_closing || ALLOWED_ELEMENTS.contains(&name.as_str()) {
                     i = open_end + 1;
                 } else {
-                    i = skip_element(inner_raw, open_end + 1);
+                    i = skip_element(inner_raw, open_end + 1, &name);
                 }
             }
         } else {
@@ -199,22 +221,17 @@ fn xml_escape_attr(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
-/// Skip the entire element starting at `i` (just after its opening tag).
-fn skip_element(s: &str, mut i: usize) -> usize {
-    // depth of unknown nesting: we don't know the element name here, so scan for
-    // a closing '>' followed eventually by matching </...>. Simplest correct
-    // approach: track a stack of tag names we see from here.
-    let mut stack: Vec<String> = Vec::new();
+/// Skip one element's content + closing tag, starting just after its opening tag.
+fn skip_element(s: &str, mut i: usize, name: &str) -> usize {
+    let mut depth = 1usize;
     while i < s.len() {
         if s[i..].starts_with("</") {
             if let Some(end) = find_tag_end(&s[i..]) {
-                let name = s[i + 2..i + end].trim().to_string();
-                if let Some(top) = stack.last() {
-                    if *top == name {
-                        stack.pop();
-                        if stack.is_empty() {
-                            return i + end + 1;
-                        }
+                let close_name = s[i + 2..i + end].trim();
+                if close_name == name {
+                    depth -= 1;
+                    if depth == 0 {
+                        return i + end + 1;
                     }
                 }
                 i += end + 1;
@@ -224,9 +241,9 @@ fn skip_element(s: &str, mut i: usize) -> usize {
         } else if s[i..].starts_with('<') && !s[i..].starts_with("<!") {
             if let Some(end) = find_tag_end(&s[i..]) {
                 let tag = &s[i..=i + end];
-                let (name, _, self_closing) = parse_tag(tag);
-                if !self_closing {
-                    stack.push(name);
+                let (open_name, _, self_closing) = parse_tag(tag);
+                if !self_closing && open_name == name {
+                    depth += 1;
                 }
                 i += end + 1;
             } else {

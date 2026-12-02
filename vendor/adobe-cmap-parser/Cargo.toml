@@ -1,0 +1,13 @@
+[package]
+name = "adobe-cmap-parser"
+version = "0.4.1"
+edition = "2018"
+license = "MIT"
+description = "Vendored copy of adobe-cmap-parser 0.4.1 with bounds-check fixes (upstream indexes lexed vector without bounds checks and panics on valid CMaps emitted by some PDF writers)."
+
+[dependencies]
+pom = "1.1"
+
+[lib]
+name = "adobe_cmap_parser"
+path = "src/lib.rs"

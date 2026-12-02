@@ -238,12 +238,20 @@ fn bg_fill(card: &Card, theme: &Theme) -> String {
 
 fn body_paras(card: &Card, theme: &Theme) -> Vec<Para> {
     let mut paras = Vec::new();
-    for b in &card.blocks {
+    let title = card.title().map(|t| t.to_string());
+    for (idx, b) in card.blocks.iter().enumerate() {
         match b {
-            Block::Heading { text, .. } => paras.push(Para {
-                text: text.clone(), size_pt: 1800, bold: true, italic: false,
-                color: theme.colors.accent1.into(), align: "l", space_before_pt: 600,
-            }),
+            Block::Heading { text, .. } => {
+                // Skip the leading heading when it is the slide title (rendered in
+                // the title shape by the caller) to avoid duplicate text.
+                if idx == 0 && title.as_deref() == Some(text.as_str()) {
+                    continue;
+                }
+                paras.push(Para {
+                    text: text.clone(), size_pt: 1800, bold: true, italic: false,
+                    color: theme.colors.accent1.into(), align: "l", space_before_pt: 600,
+                })
+            }
             Block::Paragraph { md } => paras.push(Para {
                 text: crate::models::strip_inline_md(md), size_pt: 1600, bold: false, italic: false,
                 color: theme.colors.text.into(), align: "l", space_before_pt: 400,

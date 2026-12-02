@@ -6,7 +6,7 @@ use crate::errors::{AppError, AppResult};
 use crate::llm::{stream_chat, ChatMsg};
 use crate::models::{Block, Card, Document};
 use crate::prompts;
-use crate::routes::AppState;
+use crate::routes::{AppState, St};
 use crate::themes::{theme_or_default, THEMES};
 use axum::extract::State;
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -27,7 +27,22 @@ pub async fn status(State(state): St) -> Json<serde_json::Value> {
         "llm_url": state.cfg.llama_base_url(),
         "model": state.cfg.model_path.file_name().map(|s| s.to_string_lossy()).unwrap_or_default(),
         "ctx": state.cfg.ctx_size,
-        "themes": THEMES.iter().map(|t| json!({"id": t.id, "name": t.name, "dark": t.dark})).collect::<Vec<_>>(),
+        "themes": THEMES.iter().map(|t| json!({
+            "id": t.id,
+            "name": t.name,
+            "dark": t.dark,
+            "colors": {
+                "bg": t.colors.bg,
+                "surface": t.colors.surface,
+                "text": t.colors.text,
+                "muted": t.colors.muted,
+                "accent1": t.colors.accent1,
+                "accent2": t.colors.accent2,
+                "accent3": t.colors.accent3,
+            },
+            "fonts": { "display": t.fonts.display, "body": t.fonts.body },
+            "radius": t.radius,
+        })).collect::<Vec<_>>(),
     }))
 }
 
@@ -62,7 +77,7 @@ fn default_theme() -> String {
 }
 
 #[derive(serde::Deserialize)]
-struct OutlineCard {
+pub(crate) struct OutlineCard {
     title: String,
     #[serde(default)]
     points: Vec<String>,
@@ -116,8 +131,8 @@ pub async fn outline(State(state): St, Json(req): Json<OutlineReq>) -> AppResult
         "cards": out.cards.iter().map(|c| json!({
             "title": c.title,
             "points": c.points,
-            "layout": c.layout.unwrap_or_default(),
-            "visual": c.visual.unwrap_or_default(),
+            "layout": c.layout.clone().unwrap_or_default(),
+            "visual": c.visual.clone().unwrap_or_default(),
         })).collect::<Vec<_>>(),
     })))
 }
@@ -192,7 +207,7 @@ pub async fn cards(State(state): St, Json(req): Json<CardsReq>) -> Result<Sse<im
             );
 
             let mut card_md = String::new();
-            let mut stream_s = stream_chat(llama.clone(), msgs, opts);
+            let mut stream_s = std::pin::pin!(stream_chat(llama.clone(), msgs, opts));
             while let Some(item) = stream_s.next().await {
                 match item {
                     Ok(delta) => {
@@ -208,7 +223,7 @@ pub async fn cards(State(state): St, Json(req): Json<CardsReq>) -> Result<Sse<im
             drop(stream_s);
 
             // strip any stray fences the model added
-            let cleaned = clean_card_md(&card_md);
+            let cleaned = clean_card_md(&card_md, &oc.title);
             let blocks = crate::markdown::parse_document(&cleaned);
             let mut card = Document::new_card(&uuid::Uuid::new_v4().to_string());
             card.layout = pick_layout(oc, idx, &blocks);
@@ -281,13 +296,28 @@ fn pick_layout(oc: &OutlineCard, idx: usize, blocks: &[Block]) -> String {
     }
 }
 
-fn clean_card_md(md: &str) -> String {
-    md.trim()
+fn clean_card_md(md: &str, expected_title: &str) -> String {
+    let s = md
+        .trim()
         .trim_start_matches("```markdown")
         .trim_start_matches("```")
         .trim_end_matches("```")
         .trim()
-        .to_string()
+        .to_string();
+
+    // Small models sometimes prefix the first line with a quote marker or omit
+    // the title. Normalize so every generated card has a heading block.
+    let first_line = s.lines().next().unwrap_or("").trim();
+    let cleaned_first = first_line.trim_start_matches('>').trim();
+    let title_norm = expected_title.to_lowercase();
+    if first_line.starts_with("##") {
+        s
+    } else if cleaned_first.to_lowercase() == title_norm {
+        let rest = s[first_line.len()..].trim_start();
+        format!("## {expected_title}\n{rest}")
+    } else {
+        format!("## {expected_title}\n{s}")
+    }
 }
 
 // ---------- rewrite (SSE) ----------
@@ -309,7 +339,7 @@ pub async fn rewrite(State(state): St, Json(req): Json<RewriteReq>) -> Result<Ss
 
     let stream = async_stream::stream! {
         let _permit = permit;
-        let mut s = stream_chat(state.llama.clone(), msgs, opts);
+        let mut s = std::pin::pin!(stream_chat(state.llama.clone(), msgs, opts));
         while let Some(item) = s.next().await {
             match item {
                 Ok(delta) => {
@@ -348,7 +378,7 @@ pub async fn continue_writing(State(state): St, Json(req): Json<ContinueReq>) ->
 
     let stream = async_stream::stream! {
         let _permit = permit;
-        let mut s = stream_chat(state.llama.clone(), msgs, opts);
+        let mut s = std::pin::pin!(stream_chat(state.llama.clone(), msgs, opts));
         while let Some(item) = s.next().await {
             match item {
                 Ok(delta) => {
@@ -399,7 +429,7 @@ pub async fn chat(State(state): St, Json(req): Json<ChatReq>) -> Result<Sse<impl
 
     let stream = async_stream::stream! {
         let _permit = permit;
-        let mut s = stream_chat(state.llama.clone(), msgs, crate::llm::ChatOptions { temperature: 0.6, max_tokens: 500, ..Default::default() });
+        let mut s = std::pin::pin!(stream_chat(state.llama.clone(), msgs, crate::llm::ChatOptions { temperature: 0.6, max_tokens: 500, ..Default::default() }));
         while let Some(item) = s.next().await {
             match item {
                 Ok(delta) => {

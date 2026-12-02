@@ -166,6 +166,32 @@ pub async fn guarded_fetch(raw_url: &str) -> AppResult<(String, String)> {
     Err(AppError::Import("too many redirects".into()))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_loopback_and_private() {
+        for u in [
+            "http://127.0.0.1/x",
+            "http://localhost/",
+            "http://10.0.0.5/",
+            "http://192.168.1.10/",
+            "http://169.254.169.254/latest",
+            "file:///etc/passwd",
+            "ftp://example.com/",
+        ] {
+            assert!(validate_url(u).is_err(), "should block {u}");
+        }
+    }
+
+    #[test]
+    fn accepts_public_https() {
+        let (url, _addr) = validate_url("https://example.com/path").expect("public URL should pass");
+        assert_eq!(url.host_str(), Some("example.com"));
+    }
+}
+
 /// Crude but effective HTML → text extraction for the URL importer.
 /// Strips scripts/styles/nav, decodes entities, collapses whitespace.
 pub fn html_to_text(html: &str) -> String {

@@ -22,14 +22,16 @@ pub fn export_pdf(doc_title: &str, kind: &str, theme_id: &str, doc: &Document, o
     docp.set_line_spacing(1.35);
 
     let landscape = kind == "presentation";
+    let mut decorator = gp::SimplePageDecorator::new();
     if landscape {
         // A4 landscape
         docp.set_paper_size(gp::Size::new(297f32, 210f32));
-        docp.set_margins(gp::Margins::trbl(18f32, 22f32, 18f32, 22f32));
+        decorator.set_margins(gp::Margins::trbl(18f32, 22f32, 18f32, 22f32));
     } else {
         docp.set_paper_size(gp::Size::new(210f32, 297f32));
-        docp.set_margins(gp::Margins::trbl(20f32, 20f32, 20f32, 20f32));
+        decorator.set_margins(gp::Margins::trbl(20f32, 20f32, 20f32, 20f32));
     }
+    docp.set_page_decorator(decorator);
 
     let rgb = |hex: &str| -> Color {
         let h = hex.trim_start_matches('#');
@@ -207,8 +209,16 @@ fn load_fonts() -> AppResult<gp::fonts::FontFamily<gp::fonts::FontData>> {
 // ---------- import ----------
 
 pub fn import_pdf(bytes: &[u8]) -> AppResult<crate::office::ImportedDoc> {
-    let text = pdf_extract::extract_text_from_mem(bytes)
+    // pdf-extract can panic inside third-party CMap parsers on malformed PDFs;
+    // run it inside a panic boundary so a bad PDF can never crash the server.
+    let text = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(bytes))
+        .map_err(|_| AppError::Import("this PDF uses a font encoding we could not read".into()))?
         .map_err(|e| AppError::Import(format!("cannot read PDF: {e}")))?;
     let text = text.lines().map(|l| l.trim_end()).collect::<Vec<_>>().join("\n");
+    if text.trim().is_empty() {
+        return Err(AppError::Import(
+            "no text found in this PDF — it may be a scanned image (OCR is not supported yet)".into(),
+        ));
+    }
     Ok(crate::office::import_from_text(&text, "document"))
 }

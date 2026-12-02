@@ -47,7 +47,7 @@ pub const LAYOUTS: [&str; 10] = [
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "type")]
+#[serde(tag = "type", rename_all = "lowercase")]
 pub enum Block {
     Heading {
         text: String,

@@ -263,7 +263,27 @@ input, textarea, select { font-family: inherit; }
 .card-el .visual { margin-top: 22px; }
 .card-el .visual svg { width: 100%; height: auto; border-radius: 12px; display: block; }
 .card-el .split { display: grid; grid-template-columns: 1.15fr .85fr; gap: 28px; align-items: center; }
-@media (max-width: 760px) { .card-el .split { grid-template-columns: 1fr; } }
+@media (max-width: 760px) {
+  .card-el .split { grid-template-columns: 1fr; }
+  .card-el { padding: 30px 24px; }
+  .canvas { padding: 0 12px; }
+  .ed-topbar { flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
+  .ed-title-input { flex: 1 1 140px; min-width: 0; }
+  .ed-actions { width: 100%; margin-left: 0; overflow-x: auto; padding-bottom: 4px; }
+  .ed-actions .btn { flex: 0 0 auto; }
+  .right-panel {
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: min(92vw, 380px);
+    z-index: 90;
+    box-shadow: -10px 0 40px rgba(0,0,0,.5);
+  }
+  .doc-grid, .tpl-grid { grid-template-columns: 1fr; }
+  .hero h1 { font-size: 1.5rem; }
+  .modal-backdrop { padding: 16px 10px; }
+  .modal { padding: 20px; }
+  .card-el .blk-menu { display: none; }
+}
 .card-el .placeholder-gen {
   color: var(--t-muted); font-size: 1rem; display: flex; align-items: center; gap: 10px; padding: 12px 0;
 }
@@ -357,6 +377,9 @@ input, textarea, select { font-family: inherit; }
   box-shadow: 0 20px 100px rgba(0,0,0,.6);
 }
 .present .p-card .blk { margin: 12px 0; }
+.present .blk-menu { display: none !important; }
+.present .blk-wrap:hover { background: transparent; }
+.present .p-card .insert-row, .present .card-toolbar { display: none !important; }
 .present .p-card h1 { font-size: 3.4vw; }
 .present .p-card h2 { font-size: 2.6vw; }
 .present .p-card .blk.para, .present .p-card .blk li { font-size: 1.5vw; }

@@ -12,7 +12,7 @@ use crate::config::Config;
 use crate::errors::{AppError, AppResult};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::AsyncBufReadExt;
+// (no async buffered line reader needed; SSE is parsed incrementally)
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -66,7 +66,7 @@ impl LlamaServer {
             .arg("-ngl").arg(self.ngl.to_string())
             .arg("-c").arg(self.ctx.to_string())
             .arg("--jinja") // chat templates from the GGUF metadata
-            .arg("-fa") // flash attention (falls back automatically if unsupported)
+            .arg("-fa").arg("auto") // flash attention (auto-negotiates with the GPU)
             .arg("--cache-type-k").arg("q8_0")
             .arg("--cache-type-v").arg("q8_0")
             .arg("--threads").arg(std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).to_string())
@@ -267,7 +267,7 @@ pub fn stream_chat(
 /// Non-streaming convenience wrapper.
 pub async fn chat(server: Arc<LlamaServer>, messages: Vec<ChatMsg>, opts: ChatOptions) -> AppResult<String> {
     use futures::StreamExt;
-    let mut stream = stream_chat(server, messages, opts);
+    let mut stream = std::pin::pin!(stream_chat(server, messages, opts));
     let mut out = String::new();
     while let Some(item) = stream.next().await {
         match item {
@@ -285,7 +285,7 @@ pub async fn chat_json<T: serde::de::DeserializeOwned>(
     mut messages: Vec<ChatMsg>,
     opts: ChatOptions,
 ) -> AppResult<T> {
-    let mut msgs = messages.clone();
+    let msgs = messages.clone();
     for attempt in 0..2 {
         let raw = chat(server.clone(), msgs.clone(), ChatOptions { json_mode: true, ..opts.clone() }).await?;
         if let Some(v) = extract_json(&raw) {
@@ -295,9 +295,15 @@ pub async fn chat_json<T: serde::de::DeserializeOwned>(
         }
         if attempt == 0 {
             tracing::warn!("malformed JSON from model — retrying once with stricter instruction");
-            msgs = messages.clone();
-            msgs.insert(0, ChatMsg::system("You must output ONLY a single valid JSON object. No markdown fences, no commentary, no trailing text."));
-            msgs.push(ChatMsg::user("Your previous reply was not valid JSON. Reply again with ONLY the JSON object."));
+            let mut msgs2 = messages.clone();
+            msgs2.insert(0, ChatMsg::system("You must output ONLY a single valid JSON object. No markdown fences, no commentary, no trailing text."));
+            msgs2.push(ChatMsg::user("Your previous reply was not valid JSON. Reply again with ONLY the JSON object."));
+            let raw = chat(server.clone(), msgs2, ChatOptions { json_mode: true, ..opts.clone() }).await?;
+            if let Some(v) = extract_json(&raw) {
+                if let Ok(parsed) = serde_json::from_value::<T>(v) {
+                    return Ok(parsed);
+                }
+            }
         }
     }
     Err(AppError::LlmFailed("model did not produce valid JSON after retry".into()))
