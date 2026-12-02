@@ -32,16 +32,25 @@ GGUF model; no API keys, no cloud calls, and no data leaves your computer.
 
 ## Quick start
 
+GammaLocal ships as a **native Rust desktop app** (egui) and a local web server
+that powers published share links.
+
 ```bash
-# 1. Install model (≈2 GB, tuned for a 4 GB GPU)
+# 1. Download a local model (≈2 GB, tuned for a 4 GB GPU)
 ./scripts/setup.sh
 
-# 2. Run
-cargo run --release
+# 2a. Native desktop app
+./run-app.sh --release
 
-# 3. Open
-open http://127.0.0.1:8787
+# 2b. Or run the web UI / share server
+./run.sh --release            # http://127.0.0.1:8787
+
+# Optional: install the desktop app in your application menu
+./install-desktop.sh
 ```
+
+The desktop app and web server share the same database and AI engine, so you
+can create in the app and publish links through the server.
 
 The server binds to `127.0.0.1` by default. Keep it that way unless you know
 what you're doing; the app has no authentication.
@@ -81,7 +90,9 @@ fits fully in a 4 GB GPU and generates at roughly 35–45 tokens/sec there.
 
 | Module | Purpose |
 |--------|---------|
-| `src/main.rs` | Startup, graceful shutdown |
+| `src/main.rs` | Web server binary |
+| `src/bin/desktop.rs` | Native desktop app (egui) |
+| `src/bin/native/` | Native UI: dashboard, editor, panels, modals |
 | `src/config.rs` | Env-driven configuration |
 | `src/llm.rs` | llama-server supervision + OpenAI-compatible streaming client |
 | `src/prompts.rs` | Prompt library tuned for small instruct models |
@@ -109,6 +120,8 @@ fits fully in a 4 GB GPU and generates at roughly 35–45 tokens/sec there.
 ```bash
 cargo test                                      # unit tests (markdown, SSRF, SVG)
 cargo test --manifest-path vendor/adobe-cmap-parser/Cargo.toml  # vendored parser
+./target/debug/gammalocal-app --selftest        # native UI state checks
+GAMMA_SELFTEST_LLM=1 ./target/debug/gammalocal-app --selftest   # + live local LLM
 ./scripts/smoke.sh http://127.0.0.1:8787         # end-to-end smoke tests
 ```
 

@@ -5,6 +5,18 @@ edition = "2021"
 description = "Local-first Gamma clone: AI presentations, documents & webpages powered by llama.cpp"
 license = "MIT"
 
+[[bin]]
+name = "gammalocal"
+path = "src/main.rs"
+
+[[bin]]
+name = "gammalocal-app"
+path = "src/bin/desktop.rs"
+
+[lib]
+name = "gammalocal_lib"
+path = "src/lib.rs"
+
 [dependencies]
 axum = { version = "0.8", features = ["multipart"] }
 tokio = { version = "1", features = ["full"] }
@@ -27,6 +39,9 @@ regex = "1"
 url = "2"
 genpdf = "0.2"
 pdf-extract = "0.9"
+eframe = { version = "0.31", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11"] }
+egui = "0.31"
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [patch.crates-io]
 # Upstream 0.4.1 panics (index-out-of-bounds) on valid CMaps emitted by some

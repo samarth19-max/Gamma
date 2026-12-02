@@ -86,8 +86,14 @@ fn visitor_hash(headers: &axum::http::HeaderMap) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-/// Server-rendered themed HTML for a document (used by share pages and HTML export).
+/// Server-rendered themed HTML for a document — thin delegate to the shared
+/// renderer in `gammalocal_lib::htmlpage` (used by share pages and exports).
 pub fn render_document_html(title: &str, kind: &str, doc: &Document, theme: &Theme, standalone_export: bool) -> String {
+    gammalocal_lib::htmlpage::render_document_html(title, kind, doc, theme, standalone_export)
+}
+
+#[allow(dead_code)]
+fn _unused_legacy_renderer(title: &str, kind: &str, doc: &Document, theme: &Theme, standalone_export: bool) -> String {
     let mut body = String::new();
 
     // Cover card: title + subtitle

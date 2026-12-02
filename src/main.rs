@@ -1,30 +1,25 @@
-//! GammaLocal — AI presentations, documents & webpages. 100% local, powered by llama.cpp.
+//! GammaLocal web server binary.
 //!
-//! Startup sequence: load config → open SQLite → assemble router → ensure the
-//! local llama-server is running (spawn if needed) → serve. The web UI is
-//! available immediately; AI endpoints report "warming up" until the model loads.
+//! Shares the exact same engine as the native desktop app (`gammalocal-app`):
+//! llama.cpp supervision, SQLite persistence, exports, and share pages.
 
-mod config;
-mod db;
-mod errors;
-mod exec;
-mod llm;
-mod markdown;
-mod models;
-mod office;
-mod prompts;
+//! Web server binary.
+
 mod routes;
-mod ssrf;
-mod svg_san;
-mod themes;
 
+// Re-export the library's modules under the crate root so the route modules can
+// keep referring to them as `crate::db`, `crate::models`, etc.
+use gammalocal_lib::{config, db, errors, llm, markdown, models, office, prompts, ssrf, svg_san, themes};
+
+use config::Config;
+use db::Db;
+use llm::LlamaServer;
 use routes::AppState;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 
 #[tokio::main]
 async fn main() {
-    // Observability first
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -32,10 +27,9 @@ async fn main() {
         )
         .init();
 
-    let cfg = Arc::new(config::Config::load());
+    let cfg = Arc::new(Config::load());
 
-    // Data layer
-    let db = match db::Db::open(&cfg.db_path) {
+    let db = match Db::open(&cfg.db_path) {
         Ok(d) => Arc::new(d),
         Err(e) => {
             tracing::error!("cannot open database at {}: {e}", cfg.db_path.display());
@@ -43,9 +37,7 @@ async fn main() {
         }
     };
 
-    // AI backend (llama.cpp server) — started in the background so the UI
-    // comes up immediately even while the model is still loading.
-    let llama = Arc::new(llm::LlamaServer::new(&cfg));
+    let llama = Arc::new(LlamaServer::new(&cfg));
     {
         let llama = llama.clone();
         tokio::spawn(async move {
@@ -75,13 +67,11 @@ async fn main() {
     };
 
     tracing::info!("──────────────────────────────────────────────────");
-    tracing::info!("  GammaLocal is running at http://{addr}");
+    tracing::info!("  GammaLocal web UI at http://{addr}");
     tracing::info!("  model: {} (ctx {})", cfg.model_path.display(), cfg.ctx_size);
     tracing::info!("  database: {}", cfg.db_path.display());
-    tracing::info!("  bound to loopback only by default — keep it that way");
     tracing::info!("──────────────────────────────────────────────────");
 
-    // Graceful shutdown: finish in-flight requests, kill llama-server (kill_on_drop).
     let shutdown = async {
         let _ = tokio::signal::ctrl_c().await;
         tracing::info!("shutting down…");

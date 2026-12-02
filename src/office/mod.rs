@@ -180,7 +180,7 @@ fn write_json(title: &str, kind: &str, doc: &Document, out: &std::path::Path) ->
 
 fn write_html(title: &str, kind: &str, theme_id: &str, doc: &Document, out: &std::path::Path) -> AppResult<()> {
     let theme = crate::themes::theme_or_default(theme_id);
-    let body = crate::routes::share::render_document_html(title, kind, doc, theme, true);
+    let body = crate::htmlpage::render_document_html(title, kind, doc, theme, true);
     std::fs::write(out, body).map_err(AppError::Io)
 }
 

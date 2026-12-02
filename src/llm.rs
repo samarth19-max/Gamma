@@ -350,3 +350,13 @@ pub fn extract_json(raw: &str) -> Option<serde_json::Value> {
     }
     None
 }
+
+impl LlamaServer {
+    /// Display name of the configured GGUF model (used by the desktop UI).
+    pub fn model_display(&self) -> &str {
+        self.model
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("local model")
+    }
+}

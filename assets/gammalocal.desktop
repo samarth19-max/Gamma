@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=GammaLocal
+GenericName=AI Presentation & Document Maker
+Comment=Local-first AI presentations, documents and webpages
+Exec=gammalocal-app
+Icon=gammalocal
+Terminal=false
+Categories=Office;Presentation;WordProcessor;
+Keywords=gamma;presentation;slides;ai;local;document;
+StartupWMClass=gammalocal
+StartupNotify=true
