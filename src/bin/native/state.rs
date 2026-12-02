@@ -179,9 +179,8 @@ impl GammaApp {
         }
 
         let docs = load_docs(&db);
-        let first = docs.first().cloned();
 
-        let mut app = GammaApp {
+        let app = GammaApp {
             cfg,
             db,
             llama,
@@ -235,9 +234,7 @@ impl GammaApp {
             last_edit: std::time::Instant::now(),
             selftest_failures: vec![],
         };
-        if let Some(meta) = first {
-            app.open_doc(&meta.id);
-        }
+        let _ = docs;
         app
     }
 
