@@ -10,6 +10,7 @@
 
 use crate::config::Config;
 use crate::errors::{AppError, AppResult};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 // (no async buffered line reader needed; SSE is parsed incrementally)
@@ -24,6 +25,8 @@ pub struct LlamaServer {
     port: u16,
     ngl: u32,
     ctx: u32,
+    /// Effective GPU layers of the running server (0 after CPU fallback).
+    pub active_ngl: Arc<AtomicU32>,
 }
 
 impl LlamaServer {
@@ -36,10 +39,25 @@ impl LlamaServer {
             port: cfg.llama_port,
             ngl: cfg.n_gpu_layers,
             ctx: cfg.ctx_size,
+            active_ngl: Arc::new(AtomicU32::new(cfg.n_gpu_layers)),
         }
     }
 
+    /// Current GPU layer count used by the running server (0 = CPU fallback).
+    pub fn active_gpu_layers(&self) -> u32 {
+        self.active_ngl.load(Ordering::Relaxed)
+    }
+
+    /// Ensure the server is running; returns true when GPU-backed, false when
+    /// CPU fallback is active.
+    pub async fn ensure_started_with_mode(&self) -> AppResult<bool> {
+        self.ensure_started().await?;
+        Ok(self.active_ngl.load(Ordering::Relaxed) > 0)
+    }
+
     /// Ensure a healthy llama-server is reachable; spawn one if needed.
+    /// Tries GPU layers first; on failure (typically VRAM occupied by another
+    /// process) retries CPU-only so the app keeps working, just slower.
     pub async fn ensure_started(&self) -> AppResult<()> {
         if self.health_ok().await {
             tracing::info!("reusing existing llama-server on port {}", self.port);

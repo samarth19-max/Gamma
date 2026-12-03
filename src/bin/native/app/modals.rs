@@ -11,6 +11,9 @@ impl GammaApp {
         if self.show_create {
             self.create_modal(ctx);
         }
+        if self.show_continue {
+            self.continue_modal(ctx);
+        }
         if self.generating {
             self.generation_overlay(ctx);
         }
@@ -18,17 +21,18 @@ impl GammaApp {
 
     fn create_modal(&mut self, ctx: &egui::Context) {
         let mut open = self.show_create;
-        egui::Window::new("Create something new")
+        egui::Window::new("Create with AI")
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .default_width(640.0)
-            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 60.0))
+            .default_width(720.0)
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 50.0))
             .show(ctx, |ui| {
-                ui.label(RichText::new("The AI runs on this machine — your ideas stay yours.").color(Color32::from_rgb(154, 163, 189)));
+                ui.label(RichText::new("Already have existing gammas? Use a template!").color(Color32::from_rgb(154, 163, 189)));
                 ui.add_space(10.0);
+                // Gamma-style tab bar
                 ui.horizontal(|ui| {
-                    for (i, label) in ["AI generate", "Blank", "Import file", "Import URL"].iter().enumerate() {
+                    for (i, label) in ["Generate", "Paste in text", "Create from template", "Import file or URL"].iter().enumerate() {
                         if ui.selectable_label(self.create_tab == i, *label).clicked() {
                             self.create_tab = i;
                         }
@@ -36,37 +40,46 @@ impl GammaApp {
                 });
                 ui.separator();
                 match self.create_tab {
-                    0 => self.ai_create_form(ui),
-                    1 => self.blank_form(ui),
-                    2 => self.import_form(ui),
-                    _ => self.import_url_form(ui),
+                    0 => self.generate_form(ui),
+                    1 => self.paste_form(ui),
+                    2 => self.template_form(ui),
+                    _ => self.import_form(ui),
                 }
             });
         self.show_create = open;
     }
 
-    fn ai_create_form(&mut self, ui: &mut egui::Ui) {
-        ui.label("What do you want to make?");
-        ui.add(
-            egui::TextEdit::multiline(&mut self.gen_prompt)
-                .hint_text("e.g. A pitch deck for a meal-planning app for busy parents, with market size and a 12-month roadmap")
-                .desired_rows(4)
-                .desired_width(f32::INFINITY),
-        );
+    fn generate_form(&mut self, ui: &mut egui::Ui) {
+        ui.label(RichText::new("What would you like to create today?").size(18.0).strong());
         ui.add_space(10.0);
-        ui.label("Format");
+        // Format tabs (Gamma: Presentation, Webpage, Document, Social Graphic)
         ui.horizontal(|ui| {
-            for (k, label) in [("presentation", "📊 Presentation"), ("document", "📄 Document"), ("webpage", "🌐 Webpage")] {
-                if ui.selectable_label(self.gen_kind == k, label).clicked() {
+            for (k, label) in [
+                ("presentation", "Presentation"),
+                ("webpage", "Webpage"),
+                ("document", "Document"),
+                ("social", "Social Graphic"),
+            ] {
+                let selected = self.gen_kind == k;
+                let btn = egui::Button::new(RichText::new(label).color(if selected { Color32::WHITE } else { Color32::from_rgb(154, 163, 189) }))
+                    .fill(if selected { Color32::from_rgb(109, 94, 242) } else { Color32::from_rgb(28, 32, 48) })
+                    .corner_radius(egui::CornerRadius::same(8));
+                if ui.add(btn).clicked() {
                     self.gen_kind = k.into();
                 }
             }
         });
-        ui.add_space(8.0);
-        ui.label("Number of cards");
-        ui.add(egui::Slider::new(&mut self.gen_count, 2..=20).text("cards"));
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         ui.horizontal(|ui| {
+            ui.label("Slides");
+            egui::ComboBox::from_id_salt("slides")
+                .selected_text(format!("{} cards", self.gen_count))
+                .show_ui(ui, |ui| {
+                    for n in [4usize, 6, 8, 10, 12, 16, 20] {
+                        ui.selectable_value(&mut self.gen_count, n, format!("{n} cards"));
+                    }
+                });
+            ui.add_space(10.0);
             ui.label("Tone");
             egui::ComboBox::from_id_salt("tone")
                 .selected_text(&self.gen_tone)
@@ -75,27 +88,51 @@ impl GammaApp {
                         ui.selectable_value(&mut self.gen_tone, t.to_string(), t);
                     }
                 });
+            ui.add_space(10.0);
+            ui.label("Theme");
+            let theme_name = gammalocal_lib::themes::theme_or_default(&self.gen_theme).name;
+            egui::ComboBox::from_id_salt("theme_pick")
+                .selected_text(theme_name)
+                .show_ui(ui, |ui| {
+                    for t in gammalocal_lib::themes::THEMES.iter() {
+                        ui.selectable_value(&mut self.gen_theme, t.id.to_string(), t.name);
+                    }
+                });
         });
-        ui.add_space(8.0);
-        ui.label("Audience (optional)");
+        ui.add_space(10.0);
+        ui.label("Describe what you'd like to make");
         ui.add(
-            egui::TextEdit::singleline(&mut self.gen_audience)
-                .hint_text("e.g. seed-stage investors, new hires, clients…")
+            egui::TextEdit::multiline(&mut self.gen_prompt)
+                .hint_text("e.g. A pitch deck for a meal-planning app for busy parents")
+                .desired_rows(3)
                 .desired_width(f32::INFINITY),
         );
-        ui.add_space(8.0);
-        ui.label("Theme");
+        ui.add_space(10.0);
+        ui.label(RichText::new("Example prompts").size(12.0).color(Color32::from_rgb(154, 163, 189)));
         ui.horizontal_wrapped(|ui| {
-            for t in gammalocal_lib::themes::THEMES.iter() {
-                let a1 = theme::color(t.colors.accent1);
-                let a2 = theme::color(t.colors.accent2);
-                if widgets::theme_swatch(ui, t.name, a1, a2, self.gen_theme == t.id) {
-                    self.gen_theme = t.id.to_string();
+            for ex in [
+                "Developing visual concepts for a new packaging design",
+                "Exploring the history of jazz music",
+                "The health benefits of bananas",
+                "Student learning assessments",
+                "Developing and executing a content strategy for a blog or YouTube channel",
+                "Brand strategy and positioning for an AI startup",
+            ] {
+                let resp = egui::Frame::new()
+                    .fill(Color32::from_rgb(28, 32, 48))
+                    .corner_radius(egui::CornerRadius::same(10))
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_max_width(200.0);
+                        ui.label(RichText::new(ex).size(11.0).color(Color32::from_rgb(205, 214, 244)));
+                    }).response;
+                if resp.clicked() {
+                    self.gen_prompt = ex.to_string();
                 }
                 ui.add_space(6.0);
             }
         });
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         ui.checkbox(&mut self.gen_visuals, "Generate AI illustrations for each card");
         ui.add_space(14.0);
         ui.horizontal(|ui| {
@@ -105,6 +142,67 @@ impl GammaApp {
             if widgets::secondary_button(ui, "Cancel") {
                 self.show_create = false;
             }
+        });
+    }
+
+    fn paste_form(&mut self, ui: &mut egui::Ui) {
+        ui.label(RichText::new("Paste in text").size(18.0).strong());
+        ui.add_space(6.0);
+        ui.label(RichText::new("Create from notes, an outline, or existing content").color(Color32::from_rgb(154, 163, 189)));
+        ui.add_space(10.0);
+        ui.add(
+            egui::TextEdit::multiline(&mut self.gen_prompt)
+                .hint_text("Paste your notes or an outline. Use # for the title and ## for each card.")
+                .desired_rows(10)
+                .desired_width(f32::INFINITY),
+        );
+        ui.add_space(12.0);
+        if widgets::primary_button(ui, "Build from text") {
+            self.build_from_pasted_text();
+        }
+    }
+
+    fn build_from_pasted_text(&mut self) {
+        if self.gen_prompt.trim().is_empty() {
+            self.toast("Paste some text first.");
+            return;
+        }
+        let imported = gammalocal_lib::office::import_from_text(&self.gen_prompt, &self.gen_kind);
+        let id = uuid::Uuid::new_v4().to_string();
+        let meta = serde_json::json!({"card_count": imported.document.cards.len(), "pasted": true});
+        if let Ok(row) = self.db.insert_doc(&id, &imported.title, &imported.kind, &self.gen_theme, &imported.document, &meta) {
+            self.show_create = false;
+            self.gen_prompt.clear();
+            self.refresh_docs();
+            self.open_doc(&row.id);
+            self.toast("Draft created from your text — keep building!");
+        }
+    }
+
+    fn template_form(&mut self, ui: &mut egui::Ui) {
+        ui.label(RichText::new("Explore templates").size(18.0).strong());
+        ui.add_space(4.0);
+        ui.label(RichText::new("Professionally designed templates to help you get started quickly").color(Color32::from_rgb(154, 163, 189)));
+        ui.add_space(10.0);
+        let templates = super::template_defs();
+        egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+            ui.columns(2, |cols| {
+                for (i, t) in templates.iter().enumerate() {
+                    let col = &mut cols[i % 2];
+                    let resp = widgets::card_frame().show(col, |ui| {
+                        ui.set_min_height(90.0);
+                        ui.label(RichText::new(t.title).strong());
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(t.desc).size(11.0).color(Color32::from_rgb(154, 163, 189)));
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(format!("{} · {}", t.kind, t.theme)).size(10.0).color(Color32::from_rgb(109, 94, 242)));
+                    }).response;
+                    if resp.clicked() {
+                        self.use_template(t);
+                        self.show_create = false;
+                    }
+                }
+            });
         });
     }
 
@@ -278,6 +376,50 @@ impl GammaApp {
                 Err(e) => { let _ = tx.send(AiMsg::OutlineDone(Err(e))); }
             }
         });
+    }
+
+    pub fn continue_modal(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_continue;
+        egui::Window::new("Continue this draft")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(560.0)
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 80.0))
+            .show(ctx, |ui| {
+                ui.label(RichText::new("Pick up where you left off — AI will add new cards that build on what's already here.").color(Color32::from_rgb(154, 163, 189)));
+                ui.add_space(10.0);
+                ui.label("What should the next part cover?");
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.continue_prompt)
+                        .hint_text("e.g. Add the market analysis and competitive landscape sections")
+                        .desired_rows(3)
+                        .desired_width(f32::INFINITY),
+                );
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label("Cards to add");
+                    egui::ComboBox::from_id_salt("continue_count")
+                        .selected_text(format!("{}", self.continue_card_count))
+                        .show_ui(ui, |ui| {
+                            for n in [2usize, 3, 4, 5, 6, 8, 10] {
+                                ui.selectable_value(&mut self.continue_card_count, n, format!("{n}"));
+                            }
+                        });
+                });
+                ui.add_space(10.0);
+                ui.label(RichText::new(format!("Existing cards: {}", self.document.cards.len())).size(11.0).color(Color32::from_rgb(154, 163, 189)));
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if widgets::primary_button(ui, "✨ Continue draft") {
+                        self.start_continue_outline();
+                    }
+                    if widgets::secondary_button(ui, "Cancel") {
+                        self.show_continue = false;
+                    }
+                });
+            });
+        self.show_continue = open;
     }
 
     fn generation_overlay(&mut self, ctx: &egui::Context) {

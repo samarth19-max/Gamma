@@ -105,6 +105,33 @@ impl GammaApp {
                 ui.add_space(18.0);
                 ui.vertical_centered(|ui| {
                     ui.set_max_width(880.0);
+
+                    // "Continue half-baked draft" banner — shown when the open
+                    // document is empty, has placeholder cards, or is very short.
+                    if self.continue_target_id.is_some() {
+                        let banner = egui::Frame::new()
+                            .fill(egui::Color32::from_rgb(45, 35, 90))
+                            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(109, 94, 242)))
+                            .corner_radius(egui::CornerRadius::same(14))
+                            .inner_margin(egui::Margin::symmetric(18, 14))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new("✨").size(20.0));
+                                    ui.vertical(|ui| {
+                                        ui.label(egui::RichText::new("This draft is ready to grow").strong().color(egui::Color32::from_rgb(238, 241, 250)));
+                                        ui.label(egui::RichText::new("Let AI add new cards that build on what's already here.").size(12.0).color(egui::Color32::from_rgb(185, 177, 255)));
+                                    });
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if widgets::primary_button(ui, "Continue this draft") {
+                                            self.show_continue = true;
+                                        }
+                                    });
+                                });
+                            });
+                        let _ = banner;
+                        ui.add_space(18.0);
+                    }
+
                     let mut idx = 0;
                     let card_count = self.document.cards.len();
                     while idx < self.document.cards.len() {

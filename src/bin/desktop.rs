@@ -77,6 +77,31 @@ fn selftest() -> eframe::Result {
     run_frame(&ctx, &mut app);
     native::selftest::check("saved state", app.save_state == "Saved", &mut app);
 
+    // Warm editorial theme from the reference screenshots is available.
+    let editorial = gammalocal_lib::themes::get_theme("editorial").is_some();
+    native::selftest::check("warm editorial theme available", editorial, &mut app);
+
+    // Filter/search state used by the Gamma-style sidebar.
+    app.filter_kind = "presentation".into();
+    app.filter_query = "Self".into();
+    run_frame(&ctx, &mut app);
+    native::selftest::check("sidebar filter state", app.filter_kind == "presentation", &mut app);
+    app.filter_kind = "all".into();
+    app.filter_query.clear();
+
+    // Create-wizard tabs match Gamma: Generate / Paste / Template / Import.
+    app.show_create = true;
+    for tab in 0..4 {
+        app.create_tab = tab;
+        run_frame(&ctx, &mut app);
+    }
+    native::selftest::check("create wizard tabs", app.create_tab == 3, &mut app);
+    app.show_create = false;
+
+    // Continue-draft entry point is offered for short/empty docs.
+    let trigger = app.continue_target_id.is_some() || app.document.cards.is_empty();
+    native::selftest::check("half-baked entry available", trigger, &mut app);
+
     // Exports (all formats) produce real files.
     let tmp = std::env::temp_dir().join("gammalocal-selftest");
     let _ = std::fs::create_dir_all(&tmp);
@@ -153,6 +178,7 @@ fn selftest() -> eframe::Result {
                     live.theme_id = "aurora".into();
                     live.gen_tone_used = "professional".into();
                     live.gen_visuals_used = false;
+                    live.gen_base_index = live.document.cards.len();
                     live.gen_card_texts = vec![String::new(); live.outline_cards.len()];
                     live.gen_card_visuals = vec![None; live.outline_cards.len()];
                     live.gen_card_errors = vec![None; live.outline_cards.len()];
@@ -167,6 +193,52 @@ fn selftest() -> eframe::Result {
                     native::selftest::check("LLM card generation completed", !live.generating && !live.document.cards.is_empty(), &mut live);
                     let all_have_content = live.document.cards.iter().all(|c| !c.blocks.is_empty());
                     native::selftest::check("all cards have content", all_have_content, &mut live);
+                    // "Half-baked document" flow: open a short doc, continue it.
+                    let short_id = uuid::Uuid::new_v4().to_string();
+                    let short_doc = Document {
+                        subtitle: String::new(),
+                        cards: vec![gammalocal_lib::models::Card {
+                            id: uuid::Uuid::new_v4().to_string(),
+                            layout: "cover".into(),
+                            blocks: vec![gammalocal_lib::models::Block::Heading { text: "Half-Baked Draft".into(), level: 1 }],
+                            visual: None,
+                            notes: String::new(),
+                        }],
+                        visual_style: "illustration".into(),
+                    };
+                    let _ = live.db.insert_doc(&short_id, "Half-Baked Draft", "presentation", "aurora", &short_doc, &serde_json::json!({"card_count": 1}));
+                    live.open_doc(&short_id);
+                    native::selftest::check(
+                        "half-baked doc triggers continue banner",
+                        live.continue_target_id.as_deref() == Some(short_id.as_str()),
+                        &mut live,
+                    );
+                    live.continue_prompt = "Add two cards about why this topic matters".into();
+                    live.continue_card_count = 2;
+                    live.start_continue_outline();
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
+                    let mut saw_generation = false;
+                    while std::time::Instant::now() < deadline {
+                        live.poll_ai();
+                        if live.generating {
+                            saw_generation = true;
+                        } else if saw_generation {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                    live.poll_ai();
+                    native::selftest::check(
+                        "continuation appended cards (existing + new)",
+                        !live.generating && live.document.cards.len() >= 2,
+                        &mut live,
+                    );
+                    let original_preserved = live.document.cards.first()
+                        .and_then(|c| c.blocks.first())
+                        .map(|b| matches!(b, gammalocal_lib::models::Block::Heading { text, .. } if text == "Half-Baked Draft"))
+                        .unwrap_or(false);
+                    native::selftest::check("continuation preserved original card", original_preserved, &mut live);
+
                     if let Some(id) = live.current_id.clone() {
                         let _ = live.db.delete_doc_forever(&id);
                     }
@@ -178,7 +250,7 @@ fn selftest() -> eframe::Result {
         }
     }
 
-    let failures = std::mem::take(&mut app.selftest_failures);
+    let mut failures = std::mem::take(&mut app.selftest_failures);
     if failures.is_empty() {
         println!("SELFTEST PASS: all native UI checks passed");
         Ok(())

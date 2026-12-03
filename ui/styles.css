@@ -401,6 +401,29 @@ input, textarea, select { font-family: inherit; }
 .toast.err { border-color: rgba(239,106,106,.5); color: #ffc9c9; }
 .toast.ok { border-color: rgba(79,216,140,.4); }
 
+/* ---------- continue half-baked draft banner ---------- */
+.continue-banner {
+  max-width: 880px;
+  margin: 0 auto 22px;
+  padding: 0 24px;
+}
+.continue-inner {
+  display: flex; align-items: center; gap: 16px;
+  background: linear-gradient(135deg, rgba(109,94,242,.28), rgba(34,184,207,.12));
+  border: 1px solid rgba(109,94,242,.5);
+  border-radius: 16px;
+  padding: 18px 22px;
+  box-shadow: 0 8px 30px rgba(109,94,242,.18);
+}
+.continue-text { display: flex; flex-direction: column; gap: 4px; }
+.continue-text b { color: #eef1fa; font-size: 1rem; }
+.continue-text span { color: #b9b1ff; font-size: .86rem; }
+.continue-inner .btn { margin-left: auto; flex-shrink: 0; }
+@media (max-width: 760px) {
+  .continue-inner { flex-direction: column; align-items: flex-start; }
+  .continue-inner .btn { margin-left: 0; }
+}
+
 /* ---------- share landing (published page is server-rendered; this is a preview wrapper) */
 .published-note { text-align: center; color: var(--muted); font-size: .85rem; margin-top: 30px; }
 

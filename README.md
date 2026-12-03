@@ -2,23 +2,30 @@
 
 **AI presentations, documents & webpages — generated and edited 100% on your machine.**
 
-A local-first alternative to Gamma.app. It uses your own llama.cpp runtime and a
+A local-first alternative to Gamma.app, built as a native Rust desktop app with
+a local web companion for share links. It uses your own llama.cpp runtime and a
 GGUF model; no API keys, no cloud calls, and no data leaves your computer.
 
 > Independent clean-room implementation. Not affiliated with Gamma.app.
 
 ## What's in the box
 
+- **Native desktop app** — a real egui window with a Gamma-style workspace
+  sidebar, template gallery, create wizard, card editor, present mode and AI
+  agent panel. No browser required.
 - **Three formats** — 16:9 presentations, flowing documents, and webpage-style
   pages. Same card model, different rendering, like Gamma.
 - **AI generation** — prompt → outline (reviewable/editable) → full cards with
   streaming text and optional AI SVG illustrations.
+- **Continue half-baked drafts** — open an unfinished document and pick
+  "Continue this draft": the AI proposes new cards that build on your existing
+  content without repeating it. The original cards are preserved.
 - **Card editor** — 10 block types (headings, paragraphs, bullets, numbered
   lists, quotes, code, callouts, stats, images, dividers), card layouts, theme
-  switcher, autosave, per-card and per-block AI actions (rewrite, expand,
-  shorten, bulletize, continue, chat).
-- **Themes** — 8 built-in themes applied identically in editor, present mode,
-  published pages, and exports.
+  switcher, autosave, undo/redo, per-card and per-block AI actions (rewrite,
+  expand, shorten, bulletize, continue, chat).
+- **9 themes** — including a warm editorial theme, applied identically in
+  editor, present mode, published pages, and exports.
 - **Present mode** — keyboard-navigable 16:9 slideshow.
 - **Publish** — share links to a themed standalone page; view/unique-visitor
   analytics with a daily sparkline (privacy-preserving: hashed visitor IDs,
@@ -29,11 +36,10 @@ GGUF model; no API keys, no cloud calls, and no data leaves your computer.
   Rust (OOXML writers + genpdf); no Office install required.
 - **Templates** — 6 starters: pitch deck, quarterly report, how-to guide,
   landing page, lecture notes, listicle.
+- **Kill switch** — a desktop icon that stops the GammaLocal app, its web
+  server and its own llama-server, without touching other GPU workloads.
 
 ## Quick start
-
-GammaLocal ships as a **native Rust desktop app** (egui) and a local web server
-that powers published share links.
 
 ```bash
 # 1. Download a local model (≈2 GB, tuned for a 4 GB GPU)
@@ -55,12 +61,25 @@ can create in the app and publish links through the server.
 The server binds to `127.0.0.1` by default. Keep it that way unless you know
 what you're doing; the app has no authentication.
 
+### Kill switch
+
+The **Stop GammaLocal** desktop icon (installed by `install-desktop.sh`) runs
+`scripts/kill-gammalocal.sh`. It stops only GammaLocal processes:
+
+- `gammalocal-app` (desktop UI)
+- `gammalocal` (web server)
+- the `llama-server` that GammaLocal started with its own model path/port
+
+It deliberately leaves other GPU jobs and other llama-server instances alone,
+so it's safe to use while other AI workloads are running.
+
 ## Requirements
 
 - Rust 1.80+ (2021 edition)
 - A llama.cpp build providing `llama-server` (CUDA build recommended)
 - A GGUF instruct model (default: Qwen2.5-3B-Instruct Q4_K_M)
 - DejaVu fonts for PDF export (`fonts-dejavu-core` on Debian/Ubuntu)
+- For the desktop app: a Wayland or X11 session (egui; no webview libraries)
 
 ## Configuration
 
@@ -85,6 +104,8 @@ If a healthy llama-server already listens on `GAMMA_LLAMA_PORT`, GammaLocal
 reuses it; otherwise it spawns one from `GAMMA_LLAMA_BIN` and kills it on
 shutdown. `GAMMA_NGL=999` offloads everything that fits; the 3B Q4_K_M model
 fits fully in a 4 GB GPU and generates at roughly 35–45 tokens/sec there.
+If the GPU is busy (for example another AI job is using VRAM), GammaLocal
+automatically retries with CPU-only inference rather than failing.
 
 ## Architecture
 
@@ -93,13 +114,15 @@ fits fully in a 4 GB GPU and generates at roughly 35–45 tokens/sec there.
 | `src/main.rs` | Web server binary |
 | `src/bin/desktop.rs` | Native desktop app (egui) |
 | `src/bin/native/` | Native UI: dashboard, editor, panels, modals |
+| `src/lib.rs` | Shared core library |
 | `src/config.rs` | Env-driven configuration |
-| `src/llm.rs` | llama-server supervision + OpenAI-compatible streaming client |
+| `src/llm.rs` | llama-server supervision + streaming client |
 | `src/prompts.rs` | Prompt library tuned for small instruct models |
 | `src/models.rs` | Card/block document model |
 | `src/markdown.rs` | Markdown parser (block + inline) |
 | `src/db.rs` | SQLite persistence (rusqlite, WAL) |
 | `src/office/` | Native OOXML writers/readers + genpdf PDF export |
+| `src/htmlpage.rs` | Shared themed HTML renderer |
 | `src/ssrf.rs` | SSRF-safe URL fetching for web import |
 | `src/svg_san.rs` | Whitelist SVG sanitizer for AI visuals |
 | `src/routes/` | HTTP API, SSE streams, share pages |
@@ -113,7 +136,7 @@ fits fully in a 4 GB GPU and generates at roughly 35–45 tokens/sec there.
 - AI-generated SVG is rebuilt from a strict element/attribute whitelist before
   it is stored or served.
 - AI requests are serialized (`Semaphore(1)`) so a small GPU doesn't thrash.
-- All SQL uses parameterized statements. All subprocess-free.
+- All SQL uses parameterized statements. No shell subprocesses.
 
 ## Tests
 
@@ -124,6 +147,10 @@ cargo test --manifest-path vendor/adobe-cmap-parser/Cargo.toml  # vendored parse
 GAMMA_SELFTEST_LLM=1 ./target/debug/gammalocal-app --selftest   # + live local LLM
 ./scripts/smoke.sh http://127.0.0.1:8787         # end-to-end smoke tests
 ```
+
+The native selftest covers UI state transitions, exports, share, analytics,
+and the half-baked-document continuation flow. With `GAMMA_SELFTEST_LLM=1` it
+also verifies local-LLM outline generation and card generation.
 
 The smoke suite covers document CRUD, all six export formats, all import
 formats, share pages, analytics and SSRF blocking. Browser-level behavior was

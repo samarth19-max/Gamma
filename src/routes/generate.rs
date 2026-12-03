@@ -173,6 +173,10 @@ pub struct CardsReq {
     pub title: Option<String>,
     #[serde(default)]
     pub subtitle: Option<String>,
+    /// When true, generated cards are appended to the existing document instead
+    /// of replacing its cards (used by "continue half-baked document").
+    #[serde(default)]
+    pub append: bool,
 }
 
 pub async fn cards(State(state): St, Json(req): Json<CardsReq>) -> Result<Sse<impl futures::Stream<Item = Result<Event, Infallible>>>, AppError> {
@@ -192,10 +196,17 @@ pub async fn cards(State(state): St, Json(req): Json<CardsReq>) -> Result<Sse<im
     let outline_titles: Vec<String> = req.cards.iter().map(|c| c.title.clone()).collect();
     let total = req.cards.len();
 
+    // Append mode: keep existing cards and add new ones at the end.
+    let existing: Document = serde_json::from_str(&row.data).unwrap_or(Document {
+        subtitle: String::new(),
+        cards: vec![],
+        visual_style: "illustration".into(),
+    });
+    let mut cards: Vec<Card> = if req.append { existing.cards.clone() } else { Vec::new() };
+
     let stream = async_stream::stream! {
         let _permit = permit; // held for the whole generation
 
-        let mut cards: Vec<Card> = Vec::new();
 
         for (idx, oc) in req.cards.iter().enumerate() {
             yield Ok(evt("card_start", json!({"index": idx, "title": oc.title})));
@@ -256,7 +267,7 @@ pub async fn cards(State(state): St, Json(req): Json<CardsReq>) -> Result<Sse<im
                     "outline": req.cards.iter().map(|c| json!({
                         "title": c.title, "points": c.points, "layout": c.layout, "visual": c.visual
                     })).collect::<Vec<_>>(),
-                    "card_count": idx + 1,
+                    "card_count": cards.len() + 1,
                 })),
             });
             let _ = db.update_doc(&doc_id, &DocPatch {

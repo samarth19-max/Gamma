@@ -4,7 +4,7 @@ pub mod editor;
 pub mod modals;
 pub mod panels;
 
-use crate::native::state::{GammaApp, Panel, View};
+use crate::native::state::{DocMeta, GammaApp, Panel, View};
 use crate::native::widgets;
 use eframe::egui;
 use egui::Color32;
@@ -77,13 +77,158 @@ impl GammaApp {
     }
 
     pub fn dashboard_ui(&mut self, ctx: &egui::Context) {
+        let mut search_changed = false;
+        // Gamma-style top bar with workspace context and primary action.
+        egui::TopBottomPanel::top("dash_top").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("✦ GammaLocal")
+                        .size(17.0)
+                        .strong()
+                        .color(egui::Color32::from_rgb(109, 94, 242)),
+                );
+                ui.add_space(14.0);
+                ui.label(
+                    egui::RichText::new("Personal Workspace")
+                        .size(12.0)
+                        .color(egui::Color32::from_rgb(154, 163, 189)),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if widgets::primary_button(ui, "+ New gamma") {
+                        self.show_create = true;
+                        self.create_tab = 0;
+                    }
+                    let dot = if self.ai_ready {
+                        egui::Color32::from_rgb(79, 216, 140)
+                    } else {
+                        egui::Color32::from_rgb(247, 183, 49)
+                    };
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 4.0, dot);
+                    let status = if self.ai_ready {
+                        format!("AI ready · {}", self.ai_model)
+                    } else {
+                        "AI warming…".into()
+                    };
+                    ui.label(
+                        egui::RichText::new(status)
+                            .size(12.0)
+                            .color(egui::Color32::from_rgb(154, 163, 189)),
+                    );
+                });
+            });
+        });
+        // Gamma-style left sidebar: workspace, nav, folders, trash.
+        egui::SidePanel::left("sidebar")
+            .resizable(false)
+            .default_width(236.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(egui::Color32::from_rgb(17, 19, 28))
+                    .inner_margin(egui::Margin::symmetric(14, 16)),
+            )
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new("✦ GammaLocal")
+                        .size(17.0)
+                        .strong()
+                        .color(egui::Color32::from_rgb(109, 94, 242)),
+                );
+                ui.label(
+                    egui::RichText::new("Personal Workspace · Free")
+                        .size(11.0)
+                        .color(egui::Color32::from_rgb(154, 163, 189)),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new("Gammas")
+                        .size(12.0)
+                        .color(egui::Color32::from_rgb(154, 163, 189)),
+                );
+                for (label, kind) in [
+                    ("All", "all"),
+                    ("Presentations", "presentation"),
+                    ("Documents", "document"),
+                    ("Webpages", "webpage"),
+                ] {
+                    let selected = self.filter_kind == kind;
+                    if ui
+                        .selectable_label(
+                            selected,
+                            egui::RichText::new(label).color(if selected {
+                                egui::Color32::WHITE
+                            } else {
+                                egui::Color32::from_rgb(200, 206, 224)
+                            }),
+                        )
+                        .clicked()
+                    {
+                        self.filter_kind = kind.into();
+                    }
+                }
+                ui.add_space(10.0);
+                for label in ["Shared with you", "Sites", "API generated"] {
+                    ui.label(
+                        egui::RichText::new(label)
+                            .size(12.0)
+                            .color(egui::Color32::from_rgb(200, 206, 224)),
+                    );
+                }
+                ui.add_space(14.0);
+                ui.label(
+                    egui::RichText::new("FOLDERS")
+                        .size(10.0)
+                        .color(egui::Color32::from_rgb(120, 128, 150)),
+                );
+                ui.label(
+                    egui::RichText::new("Folders you create will show up here")
+                        .size(11.0)
+                        .color(egui::Color32::from_rgb(120, 128, 150)),
+                );
+                ui.add_space(4.0);
+                if widgets::ghost_button(ui, "+ Create folder") {
+                    self.status_line = "Folders are coming soon".into();
+                    self.last_edit = std::time::Instant::now();
+                }
+                ui.add_space(14.0);
+                if widgets::ghost_button(ui, "🗑 Trash") {
+                    self.status_line = "Trash is available in the web UI".into();
+                    self.last_edit = std::time::Instant::now();
+                }
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                    ui.add_space(8.0);
+                    if widgets::ghost_button(ui, "⚙ Settings") {
+                        self.status_line = "Settings: use env vars (see README)".into();
+                        self.last_edit = std::time::Instant::now();
+                    }
+                });
+            });
+
         egui::CentralPanel::default().show(ctx, |ui| {
             self.top_bar(ui, false);
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.add_space(18.0);
-                ui.label(egui::RichText::new("Make something people want to read.").size(28.0).strong());
-                ui.label(egui::RichText::new("AI presentations, documents & webpages — generated and edited 100% on this machine.")
-                    .size(14.0).color(Color32::from_rgb(154, 163, 189)));
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Gammas").size(24.0).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut self.filter_query)
+                                .hint_text("Search  ⌘K")
+                                .desired_width(220.0),
+                        );
+                        if resp.changed() {
+                            search_changed = true;
+                        }
+                        if ui.button("Grid").clicked() {}
+                        if ui.button("List").clicked() {}
+                    });
+                });
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new("Pick up where you left off — or start something new.")
+                        .size(13.0)
+                        .color(Color32::from_rgb(154, 163, 189)),
+                );
                 ui.add_space(18.0);
 
                 // CTA grid
@@ -108,8 +253,18 @@ impl GammaApp {
                 let mut open_id: Option<String> = None;
                 let mut delete_id: Option<String> = None;
                 let mut duplicate_id: Option<String> = None;
+                let visible: Vec<DocMeta> = self.docs.iter().filter(|d| {
+                    (self.filter_kind == "all" || d.kind == self.filter_kind)
+                        && (self.filter_query.is_empty()
+                            || d.title.to_lowercase().contains(&self.filter_query.to_lowercase()))
+                }).cloned().collect();
+                if visible.is_empty() {
+                    widgets::card_frame().show(ui, |ui| {
+                        ui.label(egui::RichText::new("No gammas match this filter.").color(Color32::from_rgb(154, 163, 189)));
+                    });
+                }
                 ui.columns(3, |cols| {
-                    for (i, doc) in self.docs.iter().enumerate() {
+                    for (i, doc) in visible.iter().enumerate() {
                         let col = &mut cols[i % 3];
                         let resp = widgets::card_frame().show(col, |ui| {
                             ui.set_min_height(118.0);
@@ -167,6 +322,9 @@ impl GammaApp {
                 ui.add_space(30.0);
             });
         });
+        if search_changed {
+            // no-op: filtering is applied on the next frame via filter_query
+        }
     }
 
     fn cta(&mut self, ui: &mut egui::Ui, icon: &str, title: &str, desc: &str, primary: bool) {

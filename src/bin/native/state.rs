@@ -76,6 +76,8 @@ pub struct GammaApp {
 
     pub view: View,
     pub docs: Vec<DocMeta>,
+    pub filter_kind: String,
+    pub filter_query: String,
     pub current_id: Option<String>,
     pub current_title: String,
     pub current_kind: String,
@@ -108,6 +110,7 @@ pub struct GammaApp {
 
     // generation progress
     pub generating: bool,
+    pub gen_base_index: usize,
     pub gen_card_texts: Vec<String>,
     pub gen_card_visuals: Vec<Option<String>>,
     pub gen_card_errors: Vec<Option<String>>,
@@ -124,6 +127,14 @@ pub struct GammaApp {
 
     // theme picker
     pub show_theme_picker: bool,
+
+    // "Continue half-baked document" workflow
+    pub continue_prompt: String,
+    pub continue_card_count: usize,
+    pub show_continue: bool,
+    pub continue_target_id: Option<String>,
+    pub continue_generating: bool,
+    pub continue_cards: Vec<OutlineEdit>,
 
     // share / analytics
     pub share_slug: Option<String>,
@@ -190,6 +201,8 @@ impl GammaApp {
             rx,
             view: View::Dashboard,
             docs,
+            filter_kind: "all".into(),
+            filter_query: String::new(),
             current_id: None,
             current_title: String::new(),
             current_kind: "presentation".into(),
@@ -216,6 +229,7 @@ impl GammaApp {
             outline: None,
             outline_cards: vec![],
             generating: false,
+            gen_base_index: 0,
             gen_card_texts: vec![],
             gen_card_visuals: vec![],
             gen_card_errors: vec![],
@@ -226,6 +240,12 @@ impl GammaApp {
             chat_busy: false,
             present_index: 0,
             show_theme_picker: false,
+            continue_prompt: String::new(),
+            continue_card_count: 6,
+            show_continue: false,
+            continue_target_id: None,
+            continue_generating: false,
+            continue_cards: vec![],
             share_slug: None,
             share_enabled: false,
             analytics: None,
@@ -258,7 +278,82 @@ impl GammaApp {
             self.view = View::Editor;
             self.save_state = "Saved".into();
             self.save_dirty_since = None;
+            // Show the "continue this draft" banner when the document looks
+            // half-finished: no cards, empty placeholder cards, or <3 cards.
+            let has_empty_cards = self.document.cards.iter().any(|c| c.blocks.is_empty());
+            if self.document.cards.is_empty() || has_empty_cards || self.document.cards.len() < 3 {
+                self.continue_target_id = Some(id.to_string());
+                self.continue_prompt = format!("Continue drafting \"{}\"", self.current_title);
+                self.continue_card_count = (6usize.saturating_sub(self.document.cards.len())).max(2);
+            } else {
+                self.continue_target_id = None;
+            }
         }
+    }
+
+    /// Start the "continue half-baked document" flow. Builds an outline that
+    /// takes the existing cards into account, then appends generated cards.
+    pub fn start_continue_outline(&mut self) {
+        let Some(target_id) = self.continue_target_id.clone() else { return };
+        if self.continue_prompt.trim().len() < 3 {
+            self.toast("Tell me what to add first.");
+            return;
+        }
+        let existing_titles: Vec<String> = self.document.cards.iter().map(Self::card_title).collect();
+        let existing_summary = self.document.cards.iter()
+            .map(|c| format!("- {}: {}", Self::card_title(c), Self::card_summary(c)))
+            .collect::<Vec<_>>().join("\n");
+        let prompt = format!(
+            "{}\n\nExisting cards already in the document (do not repeat them):\n{}\n\nContinue the document with new cards that build on what exists.",
+            self.continue_prompt, existing_summary
+        );
+        let kind = self.current_kind.clone();
+        let count = self.continue_card_count;
+        let tone = self.gen_tone.clone();
+        let theme_id = self.current_theme.clone();
+        let title = self.current_title.clone();
+        let llama = self.llama.clone();
+        let db = self.db.clone();
+        let tx = self.tx.clone();
+        let rt = self.rt.clone();
+        let sem = self.ai_sem.clone();
+        self.status_line = "Designing the continuation…".into();
+        self.show_continue = false;
+        self.generating = true;
+        self.gen_card_texts.clear();
+        self.gen_card_visuals.clear();
+        self.gen_card_errors.clear();
+        rt.spawn(async move {
+            let _permit = match sem.acquire().await {
+                Ok(p) => p,
+                Err(_) => {
+                    let _ = tx.send(AiMsg::Error("AI is busy".into()));
+                    return;
+                }
+            };
+            let theme = gammalocal_lib::themes::theme_or_default(&theme_id);
+            let (msgs, opts) = gammalocal_lib::prompts::outline(&prompt, &kind, count, &tone, "", theme.name);
+            let result: Result<serde_json::Value, String> = async {
+                let parsed: serde_json::Value = gammalocal_lib::llm::chat_json(llama, msgs, opts).await.map_err(|e| e.to_string())?;
+                let doc = Document { subtitle: String::new(), cards: vec![], visual_style: "illustration".into() };
+                let meta = serde_json::json!({"continuation_of": target_id});
+                let new_id = uuid::Uuid::new_v4().to_string();
+                let title = format!("{} (continued)", title);
+                db.insert_doc(&new_id, &title, &kind, &theme_id, &doc, &meta).map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({
+                    "doc_id": new_id,
+                    "title": title,
+                    "theme": theme_id,
+                    "cards": parsed["cards"],
+                    "continue_target": target_id,
+                    "existing_titles": existing_titles,
+                }))
+            }.await;
+            match result {
+                Ok(v) => { let _ = tx.send(AiMsg::OutlineDone(Ok(v))); }
+                Err(e) => { let _ = tx.send(AiMsg::OutlineDone(Err(e))); }
+            }
+        });
     }
 
     pub fn save_now(&mut self) {
@@ -395,6 +490,8 @@ impl GammaApp {
                             visual: c["visual"].as_str().unwrap_or("").to_string(),
                         }).collect()
                     }).unwrap_or_default();
+                    let is_continuation = v["continue_target"].as_str().is_some();
+                    let existing_cards = if is_continuation { self.document.cards.clone() } else { vec![] };
                     self.gen_theme = v["theme"].as_str().unwrap_or(&self.gen_theme).to_string();
                     self.current_id = v["doc_id"].as_str().map(String::from);
                     self.current_title = v["title"].as_str().unwrap_or("Untitled").to_string();
@@ -403,11 +500,12 @@ impl GammaApp {
                     self.theme_id = self.gen_theme.clone();
                     self.document = Document {
                         subtitle: v["subtitle"].as_str().unwrap_or("").to_string(),
-                        cards: vec![],
+                        cards: existing_cards,
                         visual_style: "illustration".into(),
                     };
                     self.show_create = false;
                     self.generating = true;
+                    self.gen_base_index = self.document.cards.len();
                     self.gen_card_texts = vec![String::new(); self.outline_cards.len()];
                     self.gen_card_visuals = vec![None; self.outline_cards.len()];
                     self.gen_card_errors = vec![None; self.outline_cards.len()];
@@ -429,21 +527,22 @@ impl GammaApp {
                 }
                 AiMsg::CardDone(i, layout) => {
                     let text = self.gen_card_texts.get(i).cloned().unwrap_or_default();
+                    let target = self.gen_base_index + i;
                     let mut card = Document::new_card(&uuid::Uuid::new_v4().to_string());
                     card.layout = layout;
                     card.blocks = gammalocal_lib::markdown::parse_document(text.trim());
                     if card.blocks.is_empty() {
                         card.blocks = vec![Block::Paragraph { md: text.trim().to_string() }];
                     }
-                    while self.document.cards.len() <= i {
+                    while self.document.cards.len() <= target {
                         self.document.cards.push(Document::new_card(&uuid::Uuid::new_v4().to_string()));
                     }
-                    self.document.cards[i] = card;
+                    self.document.cards[target] = card;
                     self.mark_dirty();
                 }
                 AiMsg::VisualDone(_) => {}
                 AiMsg::VisualFor(i, svg) => {
-                    if let Some(card) = self.document.cards.get_mut(i) {
+                    if let Some(card) = self.document.cards.get_mut(self.gen_base_index + i) {
                         card.visual = Some(svg);
                         self.mark_dirty();
                     }

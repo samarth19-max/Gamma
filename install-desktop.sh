@@ -19,6 +19,12 @@ fi
 install -m 755 target/release/gammalocal-app "$BIN_DIR/gammalocal-app"
 install -m 644 assets/gammalocal.svg "$ICON_DIR/gammalocal.svg"
 install -m 644 assets/gammalocal.desktop "$APP_DIR/gammalocal.desktop"
+install -m 644 assets/gammalocal-kill.desktop "$APP_DIR/gammalocal-kill.desktop"
+
+# Desktop-shortcut kill switch for users who launch from the desktop.
+if [[ -d "$HOME/Desktop" ]]; then
+  install -m 755 assets/gammalocal-kill.desktop "$HOME/Desktop/Stop GammaLocal.desktop"
+fi
 
 if ! printf '%s' "$PATH" | tr ':' '\n' | grep -qx "$BIN_DIR"; then
   echo "NOTE: add $BIN_DIR to your PATH:"
@@ -27,3 +33,4 @@ fi
 
 echo "Installed GammaLocal."
 echo "Launch it from your application menu, or run: gammalocal-app"
+echo "Kill switch: 'Stop GammaLocal' desktop icon (stops app + local AI only)"

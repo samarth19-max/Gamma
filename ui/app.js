@@ -20,6 +20,7 @@ const App = (() => {
     undoStack: [],
     redoStack: [],
     restoring: false,
+    continueDraft: null, // {id, title, cardCount} when a half-baked doc is opened
   };
 
   const $ = (sel, root = document) => root.querySelector(sel);
@@ -550,6 +551,11 @@ const App = (() => {
         meta: data.meta,
         share: {enabled: data.share_enabled, slug: data.share_slug},
       };
+      const cards = state.doc.document.cards || [];
+      const hasEmpty = cards.some(c => !c.blocks || c.blocks.length === 0);
+      state.continueDraft = (cards.length === 0 || hasEmpty || cards.length < 3)
+        ? { id: data.id, title: data.title, cardCount: cards.length }
+        : null;
     } else {
       data = {id, title: state.doc.title, kind: state.doc.kind, theme: state.doc.theme, document: state.doc.document};
       if (!data.kind) data.kind = 'presentation';
@@ -589,13 +595,138 @@ const App = (() => {
     );
     app.appendChild(top);
 
+    const banner = el('div', {class:'continue-banner', id:'continue-banner'},
+      el('div', {class:'continue-inner'},
+        el('div', {class:'continue-text'},
+          el('b', {}, '✨ This draft is ready to grow'),
+          el('span', {}, 'Let AI add new cards that build on what\'s already here.'),
+        ),
+        el('button', {class:'btn primary small', onclick: () => openContinueModal()}, 'Continue this draft'),
+      ),
+    );
     const body = el('div', {class:'ed-body'},
       el('div', {class:'canvas-wrap', id:'canvas-wrap', onscroll: onCanvasScroll},
+        banner,
         el('div', {class:`canvas ${d.kind === 'document' ? 'docmode' : d.kind === 'webpage' ? 'webmode' : ''}`, id:'canvas'})),
-      el('div', {class:'right-panel', id:'right-panel', style:'display:none;'}),
+      el('div', {class:'right-panel', id:'right-panel', style:'display:none;'})
     );
+    banner.style.display = state.continueDraft ? 'block' : 'none';
     app.appendChild(body);
     renderPanel(state.panel || null);
+  }
+
+  function openContinueModal() {
+    const cards = state.doc.document.cards || [];
+    const existing = cards.map(c => {
+      const t = (c.blocks.find(b => b.type === 'heading') || {}).text || 'Untitled';
+      return `## ${t}`;
+    }).join('\n');
+
+    const content = el('div');
+    content.appendChild(el('h2', {}, 'Continue this draft'));
+    content.appendChild(el('p', {class:'sub'}, 'AI will add new cards that build on what\'s already here — without repeating it.'));
+
+    const prompt = el('textarea', {rows:3, placeholder:'What should the next part cover?', value: state.continueDraft?.prompt || ''});
+    content.appendChild(el('div', {class:'field'}, el('label', {}, 'What should the next part cover?'), prompt));
+
+    const count = el('input', {type:'number', min:2, max:10, value:6, style:'width:100%;'});
+    content.appendChild(el('div', {class:'field'}, el('label', {}, 'Cards to add'), count));
+
+    const btn = el('button', {class:'btn primary', onclick: async () => {
+      if (!prompt.value.trim()) return toastErr('Tell me what to add first.');
+      const n = Math.max(2, Math.min(10, parseInt(count.value, 10) || 6));
+      const existingTitles = cards.map(c => (c.blocks.find(b => b.type === 'heading') || {}).text || 'Untitled');
+      const existingSummary = cards.map(c => {
+        const t = (c.blocks.find(b => b.type === 'heading') || {}).text || 'Untitled';
+        const rest = c.blocks.filter(b => b.type !== 'heading').map(b => b.md || b.text || (b.items||[]).join(', ')).join(' ');
+        return `- ${t}: ${rest.slice(0, 180)}`;
+      }).join('\n');
+      const composedPrompt = `${prompt.value}\n\nExisting cards already in the document (do not repeat them):\n${existingSummary}\n\nContinue the document with new cards that build on what exists.`;
+      btn.disabled = true; btn.textContent = 'Designing continuation…';
+      try {
+        const outline = await api('/api/ai/outline', {method:'POST', body: JSON.stringify({
+          prompt: composedPrompt,
+          kind: state.doc.kind,
+          card_count: n,
+          tone: 'professional',
+          audience: '',
+          theme: state.doc.theme,
+        })});
+        closeModal();
+        const newCards = outline.cards.map(c => ({ title: c.title, points: c.points, layout: c.layout, visual: c.visual }));
+        state.continueDraft = null;
+        await runContinuation(newCards);
+      } catch (e) {
+        toastErr(e.message);
+        btn.disabled = false; btn.textContent = '✨ Continue draft';
+      }
+    }}, '✨ Continue draft');
+    content.appendChild(el('div', {class:'modal-actions'}, btn));
+    modal(content, 600);
+    // keep the existing outline text in the prompt if we have it
+    prompt.value = state.continueDraft?.prompt || '';
+  }
+
+  async function runContinuation(newCards) {
+    const banner = $('#continue-banner');
+    if (banner) banner.style.display = 'none';
+    state.generating = true;
+    const startCount = state.doc.document.cards.length;
+    const placeholders = newCards.map(c => ({id: crypto.randomUUID(), layout: c.layout || 'title-body', blocks: [], notes: ''}));
+    state.doc.document.cards.push(...placeholders);
+    renderAllCards();
+    let currentTexts = {};
+    try {
+      await sse('/api/ai/cards', {
+        doc_id: state.doc.id,
+        theme: state.doc.theme,
+        generate_visuals: true,
+        cards: newCards,
+        tone: 'professional',
+        kind_override: state.doc.kind,
+        title: state.doc.title,
+        subtitle: state.doc.document.subtitle,
+        append: true,
+      }, ({name, data}) => {
+        if (name === 'delta') {
+          const idx = startCount + data.index;
+          currentTexts[data.index] = (currentTexts[data.index] || '') + data.text;
+          const elx = state.cardEls[idx];
+          if (elx) {
+            const ph = elx.querySelector('.placeholder-gen');
+            if (ph) {
+              ph.innerHTML = '';
+              ph.appendChild(el('div', {class:'caret-blink', style:'white-space:pre-wrap; font-size:.95rem; line-height:1.6;'}, currentTexts[data.index]));
+            }
+          }
+        }
+        if (name === 'card_done') {
+          const idx = startCount + data.index;
+          const text = (currentTexts[data.index] || '').trim();
+          const card = state.doc.document.cards[idx];
+          if (card) {
+            card.blocks = parseMdToBlocks(text);
+            card.layout = data.layout || card.layout;
+          }
+          const elx = state.cardEls[idx];
+          if (elx && card) elx.replaceWith(renderCard(card, idx));
+        }
+        if (name === 'card_error') toastErr(data.message || 'Card generation failed');
+        if (name === 'done') {
+          toast('Draft continued', 'ok');
+        }
+      });
+    } catch (e) {
+      toastErr('Continuation stopped: ' + e.message);
+    } finally {
+      state.generating = false;
+      try {
+        const fresh = await api(`/api/docs/${state.doc.id}`);
+        state.doc.document = fresh.document;
+        renderAllCards();
+        await saveNow();
+      } catch (_) {}
+    }
   }
 
   function newCard(layout='title-body') {
@@ -1173,7 +1304,8 @@ const App = (() => {
   }
 
   function renderThemePanel(body) {
-    const themes = state.themes.length > 1 ? state.themes : [
+    // Prefer full theme data from /api/ai/status (includes the editorial theme).
+    const fallbackThemes = [
       {id:'aurora', name:'Aurora', colors:{accent1:'#6d5ef2', accent2:'#22b8cf', bg:'#f6f7fb'}},
       {id:'midnight', name:'Midnight', colors:{accent1:'#7c8cff', accent2:'#38d9c0', bg:'#0e1220'}},
       {id:'sunset', name:'Sunset', colors:{accent1:'#f4633a', accent2:'#ffb020', bg:'#fff7f0'}},
@@ -1182,7 +1314,9 @@ const App = (() => {
       {id:'blueprint', name:'Blueprint', colors:{accent1:'#4cc9f0', accent2:'#f4d35e', bg:'#0b2545'}},
       {id:'graphite', name:'Graphite', colors:{accent1:'#e8e8e8', accent2:'#b8b8bd', bg:'#141414'}},
       {id:'monochrome', name:'Monochrome', colors:{accent1:'#111111', accent2:'#555555', bg:'#fafafa'}},
+      {id:'editorial', name:'Warm Editorial', colors:{accent1:'#8a6b3d', accent2:'#b08d57', bg:'#dcceb9'}},
     ];
+    const themes = (Array.isArray(state.themes) && state.themes.length > 1) ? state.themes : fallbackThemes;
     const list = el('div', {class:'theme-list'});
     for (const t of themes) {
       const c = t.colors || {};

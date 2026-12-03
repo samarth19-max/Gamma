@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Stop GammaLocal
+GenericName=GammaLocal Kill Switch
+Comment=Stop GammaLocal desktop app, web server and its local AI engine
+Exec=bash -c '"$HOME/Downloads/gamma/app/scripts/kill-gammalocal.sh"; echo; read -r -p "Press Enter to close…"'
+Icon=gammalocal
+Terminal=true
+Categories=Utility;Office;
+Keywords=gamma;stop;kill;ai;
+StartupNotify=false

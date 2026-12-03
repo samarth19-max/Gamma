@@ -40,7 +40,7 @@ pub struct Background {
     pub css: &'static str,
 }
 
-pub const THEMES: [Theme; 8] = [
+pub const THEMES: [Theme; 9] = [
     Theme {
         id: "aurora",
         name: "Aurora",
@@ -200,6 +200,26 @@ pub const THEMES: [Theme; 8] = [
             css: "none",
         },
         radius: "6px",
+    },
+    Theme {
+        id: "editorial",
+        name: "Warm Editorial",
+        dark: false,
+        fonts: Fonts { display: "'Libre Baskerville', Georgia, serif", body: "'Inter', sans-serif" },
+        colors: Colors {
+            bg: "#dcceb9",
+            surface: "#f9f5ef",
+            text: "#2b231b",
+            muted: "#7a6f60",
+            accent1: "#8a6b3d",
+            accent2: "#b08d57",
+            accent3: "#4b285a",
+        },
+        bg: Background {
+            style: "solid",
+            css: "linear-gradient(180deg, #dcceb9 0%, #d2c3a8 100%)",
+        },
+        radius: "14px",
     },
 ];
 
